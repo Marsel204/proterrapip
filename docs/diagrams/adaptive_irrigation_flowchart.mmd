@@ -1,0 +1,54 @@
+flowchart TD
+    Start(["Start / ESP32 Boot"]) --> LoadNVS[("NVS Flash (plant_cfg)<br/>Load M_on, M_target, T_soak,<br/>fixedDuty, kValid, K_hat")]
+    LoadNVS --> Standby["STANDBY<br/>Pump OFF · Init Soil/Flow/LCD/Web UI"]
+    Standby -->|"User clicks Mulai Auto"| Monitor["PEMANTAUAN<br/>Pump OFF · Read Soil M (GPIO35)"]
+    Monitor --> CheckDry{"Enabled & M < M_on<br/>& (M_target - M) > 1% ?"}
+    CheckDry -->|"No"| Monitor
+    CheckDry -->|"Yes: Start Episode"| CalcInit{"kValid == true ?"}
+
+    CalcInit -->|"No (Cold Start)"| ProbeT["T = T_init (3.0 s)"]
+    CalcInit -->|"Yes (Learned K_hat)"| AdaptT["T = clamp(0.85 * (M_target - M) / K_hat, 2..10 s)"]
+
+    ProbeT --> BudgetCheck{"Remaining 45 s<br/>budget >= 0.5 s ?"}
+    AdaptT --> BudgetCheck
+    BudgetCheck -->|"No"| FaultCap["GANGGUAN: Batas waktu max<br/>Pump OFF · Buzzer Alarm · LCD Alert"]
+
+    BudgetCheck -->|"Yes"| ReadBefore[/"Snapshot M_before = M<br/>Clamp T to remaining budget"/]
+    ReadBefore --> Watering["PENYIRAMAN (Cycle k)<br/>Pump ON @ constant fixedDuty PWM (GPIO14)"]
+
+    Watering --> FlowGuard{"No-Flow Guard ON<br/>& Flow Missing (GPIO27) ?"}
+    FlowGuard -->|"Yes"| FaultFlow["GANGGUAN: Tidak ada aliran<br/>Pump OFF · Freeze K_hat"]
+    FlowGuard -->|"No"| PulseEnd{"M >= M_target - 1%<br/>OR t >= T ?"}
+    PulseEnd -->|"No"| Watering
+    PulseEnd -->|"Yes"| Soak["PERESAPAN<br/>Pump OFF · Wait T_soak (default 15 s)"]
+
+    Soak --> ReadAfter[/"Read settled M_after (12x ADC avg)<br/>deltaM = M_after - M_before"/]
+    ReadAfter --> ValidGate{"flowOk & unclamped (2..98%)<br/>& T_k >= 0.5 s & deltaM >= 1% ?"}
+
+    ValidGate -->|"Yes"| UpdateGain["Compute g_k = clamp(deltaM / T_k, 0.05..5.0 pp/s)<br/>Update K_hat = 0.5*K_hat + 0.5*g_k (init: g_1)<br/>Reset noRespStreak = 0"]
+    ValidGate -->|"No"| CheckTarget
+    UpdateGain --> CheckTarget{"Target Reached?<br/>(M_target - M_after) <= 1%"}
+
+    CheckTarget -->|"Yes"| SaveNVS[("Save K_hat & kValid<br/>to NVS Flash")]
+    SaveNVS -->|"Episode Complete"| Monitor
+
+    CheckTarget -->|"No"| NoResp{"T_k >= 0.5 s &<br/>deltaM < 1% ?"}
+    NoResp -->|"Yes"| IncNoResp["noRespStreak++<br/>Keep K_hat unchanged"]
+    IncNoResp --> FaultNoRespCheck{"noRespStreak >= 3 ?"}
+    FaultNoRespCheck -->|"Yes"| FaultSensor["GANGGUAN: Soil tdk naik!<br/>Pump OFF · Preserve K_hat"]
+    FaultNoRespCheck -->|"No"| CapCheck
+    NoResp -->|"No"| CapCheck
+
+    CapCheck{"cycle >= 6 OR<br/>sessionTime >= 45 s ?"}
+    CapCheck -->|"Yes"| FaultCap
+    CapCheck -->|"No"| NextDur{"Was noResponse<br/>this cycle ?"}
+    NextDur -->|"Yes (Step-up)"| StepUp["T_next = clamp(1.5 * T_k, 2..10 s)"]
+    NextDur -->|"No (Adaptive)"| NextAdapt["T_next = clamp(0.85 * (M_target - M_after) / K_hat, 2..10 s)"]
+
+    StepUp --> BudgetCheck
+    NextAdapt --> BudgetCheck
+
+    FaultCap --> ResetAlarm(["Reset Alarm via Web UI"])
+    FaultFlow --> ResetAlarm
+    FaultSensor --> ResetAlarm
+    ResetAlarm --> Standby
