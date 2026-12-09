@@ -141,6 +141,8 @@ uint32_t alarmWaktuLangkahMs  = 0;
 // LCD & Serial
 bool     lcdTerdeteksi        = false;
 uint8_t  lcdAddrAktif         = 0;
+bool     lcdTestAktif         = false;
+uint32_t lcdTestMulaiMs       = 0;
 uint32_t waktuCetakSerialMs   = 0;
 char     cacheBaris0[LCD_KOLOM + 1] = "";
 char     cacheBaris1[LCD_KOLOM + 1] = "";
@@ -585,9 +587,15 @@ void tulisBarisLcd(uint8_t baris, const char* teks) {
 }
 
 void perbaruiLCD(uint32_t now) {
+  if (lcdTestAktif && (now - lcdTestMulaiMs >= 2000UL)) {
+    lcdTestAktif = false;
+  }
   if (!lcdTerdeteksi || !lcdPtr) return;
   char b0[LCD_KOLOM + 1], b1[LCD_KOLOM + 1];
-  if (stateSaatIni == GANGGUAN) {
+  if (lcdTestAktif) {
+    snprintf(b0, sizeof(b0), "LCD TEST OK 16x2");
+    snprintf(b1, sizeof(b1), "0123456789ABCDEF");
+  } else if (stateSaatIni == GANGGUAN) {
     snprintf(b0, sizeof(b0), "ALARM! Reset Web");
     snprintf(b1, sizeof(b1), "%s", teksGangguanLcd(gangguanAktif));
   } else {
@@ -661,10 +669,10 @@ String jsonEscape(const char* s) {
 String buildStatusJson() {
   uint32_t now = millis();
   float remS = 0.0f;
-  if (stateSaatIni == PENYIRAMAN) {
+  if (!manualOverride && stateSaatIni == PENYIRAMAN) {
     uint32_t el = now - waktuMulaiSiklusMs;
     remS = (el < durasiPulsaAktifMs) ? (float)(durasiPulsaAktifMs - el) / 1000.0f : 0.0f;
-  } else if (stateSaatIni == PERESAPAN) {
+  } else if (!manualOverride && stateSaatIni == PERESAPAN) {
     uint32_t soakMs = (uint32_t)cfgSoil.soakSec * 1000UL;
     uint32_t el = now - waktuMulaiPeresapanMs;
     remS = (el < soakMs) ? (float)(soakMs - el) / 1000.0f : 0.0f;
@@ -697,7 +705,7 @@ String buildStatusJson() {
   out += "\"pumpOn\":" + String(pompaSedangNyala ? "true" : "false") + ",\"dutyPct\":" + String(dutyPompaAktifPct, 1) + ",";
   out += "\"buzzerOn\":" + String(buzzerSedangBunyi ? "true" : "false") + ",";
   out += "\"flowLpm\":" + String(debitLpm, 2) + ",\"volL\":" + String(volumeTotalLiter, 3) + ",\"pulses\":" + String((unsigned long)totalPulsaTampil) + ",";
-  out += "\"lcdOk\":" + String(lcdTerdeteksi ? "true" : "false") + ",\"lcdAddr\":\"" + String(addrHex) + "\",";
+  out += "\"lcdOk\":" + String(lcdTerdeteksi ? "true" : "false") + ",\"lcdAddr\":\"" + String(addrHex) + "\",\"lcdTest\":" + String(lcdTestAktif ? "true" : "false") + ",";
   out += "\"ip\":\"" + (WiFi.isConnected() ? WiFi.localIP().toString() : WiFi.softAPIP().toString()) + "\",";
   out += "\"rssi\":" + String(WiFi.isConnected() ? WiFi.RSSI() : 0) + ",";
   out += "\"uptimeS\":" + String((unsigned long)(now / 1000UL));
@@ -794,6 +802,20 @@ void setupWebRoutes() {
         adaptState.nextPulseSec = hitungDurasiBerikutnyaS(soilPct);
         ubahState(PEMANTAUAN, "Mulai Auto Adaptif via Web UI");
       }
+    } else if (cmd == "enter_manual") {
+      if (stateSaatIni != GANGGUAN) {
+        manualOverride = true;
+        sesiAktif = false;
+        setPompaOff();
+        if (!buzzerManualHold && !buzzerManualBeep) setBuzzer(false);
+      }
+    } else if (cmd == "read_soil") {
+      bacaKelembapanTanah(millis(), true);
+      adaptState.nextPulseSec = hitungDurasiBerikutnyaS(soilPct);
+    } else if (cmd == "test_lcd") {
+      lcdTestAktif = true;
+      lcdTestMulaiMs = millis();
+      perbaruiLCD(lcdTestMulaiMs);
     } else if (cmd == "reset_alarm") {
       if (stateSaatIni == GANGGUAN) masukStandby("Reset alarm via Web UI");
     } else if (cmd == "reset_vol") {
