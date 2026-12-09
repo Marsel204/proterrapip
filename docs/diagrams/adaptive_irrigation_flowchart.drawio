@@ -1,0 +1,177 @@
+<mxfile host="app.diagrams.net" modified="2026-12-09T08:37:00.000Z" agent="Antigravity" version="24.7.0" type="device">
+  <diagram id="adaptive-irrigation-flow" name="Adaptive Pulse-and-Soak Irrigation">
+    <mxGraphModel dx="1420" dy="1600" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1200" pageHeight="1700" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+
+        <!-- Start / Boot -->
+        <mxCell id="start" value="Start / ESP32 Boot" style="rounded=1;whiteSpace=wrap;html=1;arcSize=50;fillColor=#d5e8d4;strokeColor=#82b366;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="450" y="20" width="220" height="44" as="geometry" />
+        </mxCell>
+
+        <mxCell id="nvs_load" value="NVS Flash (plant_cfg)&#xa;Load M_on, M_target, T_soak,&#xa;fixedDuty, kValid, K_hat" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=12;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="440" y="90" width="240" height="74" as="geometry" />
+        </mxCell>
+
+        <mxCell id="standby" value="STANDBY&#xa;Pump OFF · Init Soil (D35), Flow (D27),&#xa;LCD 16x2 (D21/22), Web UI" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;" vertex="1" parent="1">
+          <mxGeometry x="420" y="190" width="280" height="60" as="geometry" />
+        </mxCell>
+
+        <mxCell id="monitor" value="PEMANTAUAN&#xa;Pump OFF · Read Soil M (12x oversample + EMA)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1">
+          <mxGeometry x="410" y="285" width="300" height="54" as="geometry" />
+        </mxCell>
+
+        <mxCell id="check_dry" value="Enabled &amp; M &lt; M_on &amp;&#xa;(M_target - M) &gt; 1% ?" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1">
+          <mxGeometry x="435" y="370" width="250" height="86" as="geometry" />
+        </mxCell>
+
+        <mxCell id="calc_init" value="kValid == true ?" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1">
+          <mxGeometry x="470" y="485" width="180" height="72" as="geometry" />
+        </mxCell>
+
+        <mxCell id="probe_t" value="Cold-Start Probe&#xa;T = T_init (3.0 s)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1">
+          <mxGeometry x="210" y="494" width="190" height="54" as="geometry" />
+        </mxCell>
+
+        <mxCell id="adapt_t" value="Adaptive Formula&#xa;T = clamp(0.85*(M_target - M)/K_hat, 2..10 s)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="710" y="490" width="280" height="62" as="geometry" />
+        </mxCell>
+
+        <mxCell id="budget" value="Remaining 45 s&#xa;budget &gt;= 0.5 s ?" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1">
+          <mxGeometry x="460" y="590" width="200" height="76" as="geometry" />
+        </mxCell>
+
+        <mxCell id="read_before" value="Snapshot M_before = M&#xa;Clamp T to remaining 45 s budget" style="shape=parallelogram;perimeter=parallelogramPerimeter;whiteSpace=wrap;html=1;fixedSize=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="415" y="695" width="290" height="54" as="geometry" />
+        </mxCell>
+
+        <mxCell id="watering" value="PENYIRAMAN (Cycle k)&#xa;Pump ON @ constant fixedDuty PWM (GPIO14)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#cce5ff;strokeColor=#36393d;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="410" y="778" width="300" height="54" as="geometry" />
+        </mxCell>
+
+        <mxCell id="flow_guard" value="No-Flow Guard ON &amp;&#xa;No Pulses on GPIO27 ?" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1">
+          <mxGeometry x="450" y="860" width="220" height="78" as="geometry" />
+        </mxCell>
+
+        <mxCell id="pulse_end" value="M &gt;= M_target - 1%&#xa;OR elapsed &gt;= T ?" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1">
+          <mxGeometry x="450" y="965" width="220" height="78" as="geometry" />
+        </mxCell>
+
+        <mxCell id="soak" value="PERESAPAN (Soak)&#xa;Pump OFF · Wait T_soak (default 15 s)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="410" y="1072" width="300" height="54" as="geometry" />
+        </mxCell>
+
+        <mxCell id="read_after" value="Read Settled M_after (fresh 12x ADC avg)&#xa;deltaM = M_after - M_before" style="shape=parallelogram;perimeter=parallelogramPerimeter;whiteSpace=wrap;html=1;fixedSize=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="405" y="1152" width="310" height="54" as="geometry" />
+        </mxCell>
+
+        <mxCell id="valid_gate" value="flowOk &amp; unclamped (2..98%)&#xa;&amp; T_k &gt;= 0.5 s &amp; deltaM &gt;= 1% ?" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1">
+          <mxGeometry x="425" y="1232" width="270" height="86" as="geometry" />
+        </mxCell>
+
+        <mxCell id="update_k" value="Observed Gain &amp; EMA Update&#xa;g_k = clamp(deltaM / T_k, 0.05..5.00 pp/s)&#xa;K_hat = 0.5 * K_hat + 0.5 * g_k (init: g_1)&#xa;noRespStreak = 0" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="760" y="1235" width="320" height="80" as="geometry" />
+        </mxCell>
+
+        <mxCell id="check_target" value="Target Reached?&#xa;(M_target - M_after) &lt;= 1%" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1">
+          <mxGeometry x="440" y="1350" width="240" height="82" as="geometry" />
+        </mxCell>
+
+        <mxCell id="save_nvs" value="Persist Learned K_hat&#xa;&amp; kValid to NVS Flash" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=12;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1">
+          <mxGeometry x="120" y="1353" width="200" height="74" as="geometry" />
+        </mxCell>
+
+        <mxCell id="no_resp" value="T_k &gt;= 0.5 s &amp;&#xa;deltaM &lt; 1% ?" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1">
+          <mxGeometry x="465" y="1460" width="190" height="74" as="geometry" />
+        </mxCell>
+
+        <mxCell id="cap_check" value="cycle &gt;= 6 OR&#xa;session &gt;= 45 s ?" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1">
+          <mxGeometry x="460" y="1560" width="200" height="76" as="geometry" />
+        </mxCell>
+
+        <mxCell id="next_dur" value="Compute Next Pulse Duration&#xa;No-resp: T_next = clamp(1.5 * T_k, 2..10 s)&#xa;Adaptive: T_next = clamp(0.85*(M_target-M_after)/K_hat, 2..10 s)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="40" y="1565" width="350" height="66" as="geometry" />
+        </mxCell>
+
+        <!-- Fault column (right side) -->
+        <mxCell id="fault_cap" value="GANGGUAN&#xa;Batas waktu max&#xa;(Pump OFF · Alarm)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="860" y="598" width="220" height="60" as="geometry" />
+        </mxCell>
+
+        <mxCell id="fault_flow" value="GANGGUAN&#xa;Tidak ada aliran&#xa;(Pump OFF · Freeze K_hat)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="860" y="869" width="220" height="60" as="geometry" />
+        </mxCell>
+
+        <mxCell id="fault_noresp" value="noRespStreak &gt;= 3?&#xa;Yes: GANGGUAN (Soil tdk naik!)&#xa;Preserve K_hat · Pump OFF" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="840" y="1465" width="240" height="64" as="geometry" />
+        </mxCell>
+
+        <mxCell id="reset_alarm" value="User clicks Reset Alarm (Web UI)" style="rounded=1;whiteSpace=wrap;html=1;arcSize=50;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="1">
+          <mxGeometry x="850" y="198" width="240" height="44" as="geometry" />
+        </mxCell>
+
+        <!-- Edges -->
+        <mxCell id="e1" edge="1" parent="1" source="start" target="nvs_load"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="e2" edge="1" parent="1" source="nvs_load" target="standby"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="e3" value="Mulai Auto" edge="1" parent="1" source="standby" target="monitor"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="e4" edge="1" parent="1" source="monitor" target="check_dry"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="e5" value="No" style="edgeStyle=orthogonalEdgeStyle;" edge="1" parent="1" source="check_dry" target="monitor">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points"><mxPoint x="360" y="413" /><mxPoint x="360" y="312" /></Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e6" value="Yes" edge="1" parent="1" source="check_dry" target="calc_init"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="e7" value="No" edge="1" parent="1" source="calc_init" target="probe_t"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="e8" value="Yes" edge="1" parent="1" source="calc_init" target="adapt_t"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="e9" style="edgeStyle=orthogonalEdgeStyle;" edge="1" parent="1" source="probe_t" target="budget">
+          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="305" y="628" /></Array></mxGeometry>
+        </mxCell>
+        <mxCell id="e10" style="edgeStyle=orthogonalEdgeStyle;" edge="1" parent="1" source="adapt_t" target="budget">
+          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="800" y="575" /><mxPoint x="560" y="575" /></Array></mxGeometry>
+        </mxCell>
+        <mxCell id="e11" value="No" edge="1" parent="1" source="budget" target="fault_cap"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="e12" value="Yes" edge="1" parent="1" source="budget" target="read_before"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="e13" edge="1" parent="1" source="read_before" target="watering"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="e14" edge="1" parent="1" source="watering" target="flow_guard"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="e15" value="Yes" edge="1" parent="1" source="flow_guard" target="fault_flow"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="e16" value="No" edge="1" parent="1" source="flow_guard" target="pulse_end"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="e17" value="No" style="edgeStyle=orthogonalEdgeStyle;" edge="1" parent="1" source="pulse_end" target="watering">
+          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="360" y="1004" /><mxPoint x="360" y="805" /></Array></mxGeometry>
+        </mxCell>
+        <mxCell id="e18" value="Yes" edge="1" parent="1" source="pulse_end" target="soak"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="e19" edge="1" parent="1" source="soak" target="read_after"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="e20" edge="1" parent="1" source="read_after" target="valid_gate"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="e21" value="Yes" edge="1" parent="1" source="valid_gate" target="update_k"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="e22" value="No" edge="1" parent="1" source="valid_gate" target="check_target"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="e23" style="edgeStyle=orthogonalEdgeStyle;" edge="1" parent="1" source="update_k" target="check_target">
+          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="920" y="1391" /></Array></mxGeometry>
+        </mxCell>
+        <mxCell id="e24" value="Yes" edge="1" parent="1" source="check_target" target="save_nvs"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="e25" value="Done" style="edgeStyle=orthogonalEdgeStyle;" edge="1" parent="1" source="save_nvs" target="monitor">
+          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="160" y="312" /></Array></mxGeometry>
+        </mxCell>
+        <mxCell id="e26" value="No" edge="1" parent="1" source="check_target" target="no_resp"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="e27" value="Yes (streak++)" edge="1" parent="1" source="no_resp" target="fault_noresp"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="e28" value="No" edge="1" parent="1" source="no_resp" target="cap_check"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="e29" value="streak &lt; 3" style="edgeStyle=orthogonalEdgeStyle;" edge="1" parent="1" source="fault_noresp" target="cap_check">
+          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="960" y="1598" /></Array></mxGeometry>
+        </mxCell>
+        <mxCell id="e30" value="Yes" style="edgeStyle=orthogonalEdgeStyle;" edge="1" parent="1" source="cap_check" target="fault_cap">
+          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="1130" y="1598" /><mxPoint x="1130" y="628" /></Array></mxGeometry>
+        </mxCell>
+        <mxCell id="e31" value="No" edge="1" parent="1" source="cap_check" target="next_dur"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="e32" value="Next Cycle" style="edgeStyle=orthogonalEdgeStyle;" edge="1" parent="1" source="next_dur" target="budget">
+          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="70" y="628" /></Array></mxGeometry>
+        </mxCell>
+        <mxCell id="e33" style="edgeStyle=orthogonalEdgeStyle;" edge="1" parent="1" source="fault_cap" target="reset_alarm">
+          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="970" y="242" /></Array></mxGeometry>
+        </mxCell>
+        <mxCell id="e34" style="edgeStyle=orthogonalEdgeStyle;" edge="1" parent="1" source="fault_flow" target="reset_alarm">
+          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="1150" y="899" /><mxPoint x="1150" y="220" /></Array></mxGeometry>
+        </mxCell>
+        <mxCell id="e35" edge="1" parent="1" source="reset_alarm" target="standby"><mxGeometry relative="1" as="geometry" /></mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
