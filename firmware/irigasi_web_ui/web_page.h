@@ -273,6 +273,10 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
   .tile.active input[type=range]{background:rgba(255,255,255,.35)}
   .tile.active input[type=range]::-webkit-slider-thumb{background:#fff;border-color:var(--sky-2)}
   .preset-4{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+  .preset-5{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
+  .sim-hero{display:grid;grid-template-columns:1.1fr 1fr;gap:14px}
+  .sim-stat-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+  @media(max-width:860px){.sim-hero{grid-template-columns:1fr}.sim-stat-grid{grid-template-columns:1fr 1fr}}
   .tile.active .pill-btn{background:rgba(255,255,255,.22);color:#fff}
   .tile.active .pill-btn.active{background:#fff;color:var(--sky-3);box-shadow:none}
   .lcd-box{
@@ -337,6 +341,10 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
             <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
             <span>Manual</span>
           </button>
+          <button type="button" class="nav-btn" role="tab" id="tab-sim" aria-selected="false" aria-controls="panel-sim" onclick="selectTab('sim')">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>
+            <span>Simulate</span>
+          </button>
         </nav>
       </div>
 
@@ -360,6 +368,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
           <p id="page-sub">Adaptive pulse-and-soak watering based on live soil response</p>
         </div>
         <div class="head-right">
+          <span class="status-chip run" id="sim-badge" hidden><i></i><span>SIM Humidity</span></span>
           <span class="status-chip" id="state-chip"><i></i><span id="state-text">Standby</span></span>
         </div>
       </header>
@@ -698,6 +707,109 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
           </div>
         </section>
       </main>
+
+      <!-- =============================================================== -->
+      <!-- TAB 3: SIMULATE (HUMIDITY & ADAPTIVE CONTROLLER TESTER)         -->
+      <!-- =============================================================== -->
+      <main class="tabpanel" id="panel-sim" role="tabpanel" aria-labelledby="tab-sim" hidden>
+
+        <section class="sim-hero" aria-label="Humidity simulation controls">
+          <!-- Left: Simulated Soil Moisture Override -->
+          <div class="tile" id="sim-tile-hum">
+            <div class="tile-head">
+              <div>
+                <div class="tile-name">Humidity Override</div>
+                <div class="tile-pin" id="sim-src-lbl">Using real GPIO35 sensor</div>
+              </div>
+              <button type="button" class="switch" role="switch" id="sw-sim" aria-checked="false" aria-label="Enable humidity simulation" onclick="toggleSim()"></button>
+            </div>
+            <div class="between" style="margin:4px 0">
+              <span class="tile-pin">Simulated Soil Moisture</span>
+              <strong style="font-family:var(--mono);font-size:28px;line-height:1" id="sim-pct-big">40.0%</strong>
+            </div>
+            <div class="slider-row">
+              <input type="range" id="sim-slider" min="0" max="100" step="0.5" value="40" aria-label="Simulated soil humidity percentage"
+                     oninput="document.getElementById('sim-pct-big').textContent=Number(this.value).toFixed(1)+'%'"
+                     onchange="setSimPct(this.value)">
+            </div>
+            <div class="preset-5">
+              <button type="button" class="pill-btn" onclick="stepSimPct(-10)">-10%</button>
+              <button type="button" class="pill-btn" onclick="stepSimPct(-5)">-5%</button>
+              <button type="button" class="pill-btn" onclick="stepSimPct(2)">+2%</button>
+              <button type="button" class="pill-btn" onclick="stepSimPct(4)">+4%</button>
+              <button type="button" class="pill-btn" onclick="stepSimPct(10)">+10%</button>
+            </div>
+            <div class="preset-5">
+              <button type="button" class="pill-btn" onclick="setSimPct(0)">0%</button>
+              <button type="button" class="pill-btn" onclick="setSimPct(35)">35%</button>
+              <button type="button" class="pill-btn" onclick="setSimPct(40)">40%</button>
+              <button type="button" class="pill-btn" onclick="setSimPct(44)">44%</button>
+              <button type="button" class="pill-btn" onclick="setSimPct(60)">60%</button>
+            </div>
+          </div>
+
+          <!-- Right: Virtual Soil Physics & Dry-Test Safety -->
+          <div class="cfg-card">
+            <div class="between">
+              <div>
+                <strong style="font-size:13.5px">Virtual Soil Physics</strong>
+                <div class="tile-pin">Auto-rise humidity during pump pulses</div>
+              </div>
+              <button type="button" class="switch" role="switch" id="sw-sim-auto" aria-checked="true" aria-label="Toggle virtual soil response" onclick="toggleSimOpt('autoPlant')"></button>
+            </div>
+
+            <div>
+              <div class="between" style="margin-bottom:6px">
+                <span class="tile-pin">Virtual Soil Gain</span>
+                <strong style="font-family:var(--mono);font-size:14px" id="sim-gain-lbl">2.00 pp/s</strong>
+              </div>
+              <div class="slider-row">
+                <input type="range" id="sim-gain-slider" min="0" max="3.5" step="0.05" value="2.0" aria-label="Virtual soil response rate"
+                       oninput="document.getElementById('sim-gain-lbl').textContent=Number(this.value).toFixed(2)+' pp/s'"
+                       onchange="setSimGain(this.value)">
+              </div>
+            </div>
+
+            <div class="preset-4">
+              <button type="button" class="pill-btn" data-sgain="2.50" onclick="applySimScenario(35,2.50,true)">Fast 2.5</button>
+              <button type="button" class="pill-btn active" data-sgain="2.00" onclick="applySimScenario(40,2.00,true)">Ex 2.0</button>
+              <button type="button" class="pill-btn" data-sgain="0.55" onclick="applySimScenario(35,0.55,true)">Slow 0.55</button>
+              <button type="button" class="pill-btn" data-sgain="0.00" onclick="applySimScenario(0,0.00,false)">0% Fault</button>
+            </div>
+
+            <div class="between" style="padding-top:6px;border-top:1px solid var(--line)">
+              <div>
+                <strong style="font-size:12.5px">Dry-Test Virtual Pump</strong>
+                <div class="tile-pin">Keeps physical GPIO14 pump OFF (safe without water)</div>
+              </div>
+              <button type="button" class="switch" role="switch" id="sw-sim-vpump" aria-checked="true" aria-label="Toggle safe virtual pump" onclick="toggleSimOpt('vPump')"></button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Live Adaptive Telemetry & Quick Run Bar -->
+        <section class="cfg-card" aria-label="Live adaptive test readout">
+          <div class="between">
+            <div>
+              <strong style="font-size:13.5px">Live Adaptive Test Monitor</strong>
+              <div class="tile-pin" id="sim-run-note">Enable Humidity Override above, pick a scenario, then click Start Auto.</div>
+            </div>
+            <div class="row">
+              <button type="button" class="btn btn-sm btn-sky" id="btn-sim-start" onclick="post('/api/action?cmd=start_auto')">Start Auto</button>
+              <button type="button" class="btn btn-sm" onclick="post('/api/action?cmd=standby')">Standby</button>
+              <button type="button" class="btn btn-sm" onclick="post('/api/action?cmd=reset_k')">Reset K̂</button>
+              <button type="button" class="btn btn-sm btn-danger" id="btn-sim-reset-alarm" onclick="post('/api/action?cmd=reset_alarm')" disabled>Reset Alarm</button>
+            </div>
+          </div>
+
+          <div class="sim-stat-grid">
+            <div class="kv"><small>Controller State</small><strong id="s-state">Standby</strong></div>
+            <div class="kv"><small>Adaptive Gain K̂</small><strong id="s-khat">1.00 pp/s</strong></div>
+            <div class="kv"><small>Last Observed g</small><strong id="s-lastg">--</strong></div>
+            <div class="kv"><small>Next Pulse / ΔM</small><strong id="s-next">3.0s · +0.0%</strong></div>
+          </div>
+        </section>
+      </main>
     </div>
   </div>
 </div>
@@ -721,16 +833,58 @@ const STATE_MAP = {
 
 function selectTab(tab) {
   activeTab = tab;
-  const isAuto = tab === 'auto';
+  const isAuto = tab === 'auto', isManual = tab === 'manual', isSim = tab === 'sim';
   document.getElementById('tab-auto').setAttribute('aria-selected', String(isAuto));
-  document.getElementById('tab-manual').setAttribute('aria-selected', String(!isAuto));
+  document.getElementById('tab-manual').setAttribute('aria-selected', String(isManual));
+  document.getElementById('tab-sim').setAttribute('aria-selected', String(isSim));
   document.getElementById('panel-auto').hidden = !isAuto;
-  document.getElementById('panel-manual').hidden = isAuto;
-  document.getElementById('page-title').textContent = isAuto ? 'Auto Irrigation' : 'Manual Bench Test';
+  document.getElementById('panel-manual').hidden = !isManual;
+  document.getElementById('panel-sim').hidden = !isSim;
+  document.getElementById('page-title').textContent = isAuto ? 'Auto Irrigation' : (isManual ? 'Manual Bench Test' : 'Humidity Simulator');
   document.getElementById('page-sub').textContent = isAuto
     ? 'Adaptive pulse-and-soak watering based on live soil response'
-    : 'Test pump, buzzer, soil sensor, flow meter, and 16×2 LCD individually';
+    : (isManual
+        ? 'Test pump, buzzer, soil sensor, flow meter, and 16×2 LCD individually'
+        : 'Override soil humidity and virtual soil gain to test adaptive watering safely');
   if (isAuto) requestAnimationFrame(drawWave);
+}
+
+function toggleSim() {
+  const next = !(lastState && lastState.simEn);
+  post('/api/sim?en=' + (next ? 1 : 0));
+}
+
+function setSimPct(val) {
+  const v = Math.max(0, Math.min(100, Number(val) || 0));
+  document.getElementById('sim-slider').value = v;
+  document.getElementById('sim-pct-big').textContent = v.toFixed(1) + '%';
+  post('/api/sim?en=1&pct=' + v.toFixed(1));
+}
+
+function stepSimPct(delta) {
+  const cur = lastState ? Number(lastState.simEn ? lastState.soilPct : lastState.simPct) : 40;
+  setSimPct(cur + delta);
+}
+
+function setSimGain(val) {
+  const g = Math.max(0, Math.min(3.5, Number(val) || 0));
+  document.getElementById('sim-gain-slider').value = g;
+  document.getElementById('sim-gain-lbl').textContent = g.toFixed(2) + ' pp/s';
+  post('/api/sim?en=1&gain=' + g.toFixed(2));
+}
+
+function toggleSimOpt(key) {
+  if (!lastState) return;
+  const cur = key === 'autoPlant' ? !!lastState.simAuto : !!lastState.simVPump;
+  post(`/api/sim?${key}=${cur ? 0 : 1}`);
+}
+
+function applySimScenario(pct, gain, autoPlant) {
+  document.getElementById('sim-slider').value = pct;
+  document.getElementById('sim-pct-big').textContent = Number(pct).toFixed(1) + '%';
+  document.getElementById('sim-gain-slider').value = gain;
+  document.getElementById('sim-gain-lbl').textContent = Number(gain).toFixed(2) + ' pp/s';
+  post(`/api/sim?en=1&pct=${pct}&gain=${gain.toFixed(2)}&autoPlant=${autoPlant ? 1 : 0}`);
 }
 
 async function post(url) {
@@ -1000,6 +1154,39 @@ function applyState(s, pushSample = true) {
   document.getElementById('m-diag-k').textContent = `${s.kHat.toFixed(2)} pp/s`;
   document.getElementById('m-diag-up').textContent = `${s.uptimeS}s`;
   document.getElementById('btn-m-reset-alarm').disabled = !isFault;
+
+  // Simulation tab & global badge
+  const simOn = !!s.simEn;
+  document.getElementById('sim-badge').hidden = !simOn;
+  document.getElementById('sim-tile-hum').classList.toggle('active', simOn);
+  document.getElementById('sw-sim').setAttribute('aria-checked', String(simOn));
+  document.getElementById('sim-src-lbl').textContent = simOn
+    ? (s.simVPump ? 'Active · Virtual Pump (GPIO14 OFF)' : 'Active · Real Pump Enabled')
+    : 'Off · Using real GPIO35 sensor';
+  const simDisp = simOn ? s.soilPct : (typeof s.simPct === 'number' ? s.simPct : 40);
+  if (document.activeElement.id !== 'sim-slider') {
+    document.getElementById('sim-slider').value = simDisp;
+    document.getElementById('sim-pct-big').textContent = simDisp.toFixed(1) + '%';
+  }
+  document.getElementById('sw-sim-auto').setAttribute('aria-checked', String(!!s.simAuto));
+  document.getElementById('sw-sim-vpump').setAttribute('aria-checked', String(!!s.simVPump));
+  const simG = typeof s.simGain === 'number' ? s.simGain : 2.0;
+  if (document.activeElement.id !== 'sim-gain-slider') {
+    document.getElementById('sim-gain-slider').value = simG;
+    document.getElementById('sim-gain-lbl').textContent = simG.toFixed(2) + ' pp/s';
+  }
+  document.querySelectorAll('[data-sgain]').forEach(b => {
+    b.classList.toggle('active', Math.abs(Number(b.dataset.sgain) - simG) < 0.03);
+  });
+  document.getElementById('s-state').textContent = `${label}${s.remS > 0 ? ' · ' + s.remS.toFixed(1) + 's' : ''} (C${s.cycle}/${s.maxCycles})`;
+  document.getElementById('s-khat').textContent = `${s.kHat.toFixed(2)} pp/s`;
+  document.getElementById('s-lastg').textContent = gTxt;
+  document.getElementById('s-next').textContent = `${s.nextPulseS.toFixed(1)}s · ${s.lastDeltaM >= 0 ? '+' : ''}${s.lastDeltaM.toFixed(1)}%`;
+  document.getElementById('btn-sim-start').disabled = isFault;
+  document.getElementById('btn-sim-reset-alarm').disabled = !isFault;
+  document.getElementById('sim-run-note').textContent = simOn
+    ? (s.pumpOn ? `Virtual pulse running (${Math.round(s.dutyPct)}%) · Session ${s.sessionS.toFixed(1)}s / 45s` : `Simulation active · Session ${s.sessionS.toFixed(1)}s / 45s`)
+    : 'Enable Humidity Override above, pick a scenario, then click Start Auto.';
 
   if (!formSynced) { formSynced = true; syncForm(s); }
 

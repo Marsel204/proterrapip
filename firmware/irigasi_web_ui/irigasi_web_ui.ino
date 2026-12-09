@@ -147,6 +147,14 @@ uint32_t waktuCetakSerialMs   = 0;
 char     cacheBaris0[LCD_KOLOM + 1] = "";
 char     cacheBaris1[LCD_KOLOM + 1] = "";
 
+// Soil humidity simulator (volatile RAM only — always boots OFF for real GPIO35)
+bool     simSoilAktif         = false;
+float    simSoilPct           = 40.0f;
+bool     simAutoPlant         = true;
+float    simTrueGainPps       = 2.00f;
+bool     simVirtualPump       = true;
+uint32_t waktuUpdateSimMs     = 0;
+
 // ============================================================================
 // 4. FLOW ISR (YF-S201 on GPIO27)
 // ============================================================================
@@ -271,7 +279,7 @@ void setPompaOff() {
 void setPompaDutyPct(float dutyPct) {
   dutyPompaAktifPct = constrain(dutyPct, 0.0f, 100.0f);
   pompaSedangNyala  = (dutyPompaAktifPct > 0.0f);
-  tulisPwmPompa(dutyPompaAktifPct);
+  tulisPwmPompa((simSoilAktif && simVirtualPump) ? 0.0f : dutyPompaAktifPct);
 }
 
 void setBuzzer(bool nyala) {
@@ -363,7 +371,10 @@ void mulaiPulsaAdaptif(uint32_t now, float durSec, const char* alasan) {
   ubahState(PENYIRAMAN, alasan);
 }
 
+void perbaruiSimulasiTanah(uint32_t now);
+
 void selesaiPulsaMasukPeresapan(uint32_t now, const char* alasan) {
+  perbaruiSimulasiTanah(now);
   uint32_t durAktualMs = now - waktuMulaiSiklusMs;
   adaptState.akumulasiWaktuSiramMs += durAktualMs;
   adaptState.lastPulseSec = (float)durAktualMs / 1000.0f;
@@ -378,7 +389,7 @@ void selesaiPulsaMasukPeresapan(uint32_t now, const char* alasan) {
 
 void evaluasiSetelahPeresapan(uint32_t now) {
   float mSesudah = soilPct;
-  bool flowOk    = (!proteksiFlowAktif) || aliranSudahTerdeteksi;
+  bool flowOk    = (!proteksiFlowAktif) || aliranSudahTerdeteksi || (simSoilAktif && simVirtualPump);
   AdaptiveEvalResult res = adaptiveEvaluateCycle(adaptState, mSesudah, cfgSoil.maxPct, flowOk);
 
   if (res.gainUpdated) {
@@ -432,7 +443,28 @@ float konversiKelembapan(float adc, float kering, float basah) {
   return constrain(100.0f * (adc - kering) / selisih, 0.0f, 100.0f);
 }
 
+void perbaruiSimulasiTanah(uint32_t now) {
+  if (!simSoilAktif) {
+    waktuUpdateSimMs = now;
+    return;
+  }
+  uint32_t dtMs = now - waktuUpdateSimMs;
+  waktuUpdateSimMs = now;
+  if (simAutoPlant && pompaSedangNyala && dutyPompaAktifPct > 0.0f && dtMs > 0) {
+    float dtSec = (float)dtMs / 1000.0f;
+    float dutyScale = (cfgSoil.fixedDuty > 1.0f) ? (dutyPompaAktifPct / cfgSoil.fixedDuty) : 1.0f;
+    simSoilPct = constrain(simSoilPct + simTrueGainPps * dutyScale * dtSec, 0.0f, 100.0f);
+  }
+  soilPct       = simSoilPct;
+  soilAdcFilter = SOIL_ADC_KERING + (simSoilPct / 100.0f) * (SOIL_ADC_BASAH - SOIL_ADC_KERING);
+  soilSudahInit = true;
+}
+
 void bacaKelembapanTanah(uint32_t now, bool paksa) {
+  if (simSoilAktif) {
+    perbaruiSimulasiTanah(now);
+    return;
+  }
   if (!paksa && (now - waktuBacaSoilTerakhir < INTERVAL_BACA_SOIL_MS)) return;
   waktuBacaSoilTerakhir = now;
 
@@ -509,8 +541,8 @@ void jalankanKendaliIrigasi(uint32_t now) {
         break;
       }
 
-      // 2) Optional YF-S201 no-flow guard (also freezes K_hat on fault)
-      if (proteksiFlowAktif) {
+      // 2) Optional YF-S201 no-flow guard (bypassed in virtual-pump dry simulation)
+      if (proteksiFlowAktif && !(simSoilAktif && simVirtualPump)) {
         if (!aliranSudahTerdeteksi && durSiklus >= TOLERANSI_ALIRAN_AWAL_MS) {
           picuGangguan(GANGGUAN_TIDAK_ADA_ALIRAN, "Tidak ada pulsa aliran saat start");
           break;
@@ -706,6 +738,9 @@ String buildStatusJson() {
   out += "\"buzzerOn\":" + String(buzzerSedangBunyi ? "true" : "false") + ",";
   out += "\"flowLpm\":" + String(debitLpm, 2) + ",\"volL\":" + String(volumeTotalLiter, 3) + ",\"pulses\":" + String((unsigned long)totalPulsaTampil) + ",";
   out += "\"lcdOk\":" + String(lcdTerdeteksi ? "true" : "false") + ",\"lcdAddr\":\"" + String(addrHex) + "\",\"lcdTest\":" + String(lcdTestAktif ? "true" : "false") + ",";
+  out += "\"simEn\":" + String(simSoilAktif ? "true" : "false") + ",\"simPct\":" + String(simSoilPct, 1) + ",";
+  out += "\"simAuto\":" + String(simAutoPlant ? "true" : "false") + ",\"simGain\":" + String(simTrueGainPps, 2) + ",";
+  out += "\"simVPump\":" + String(simVirtualPump ? "true" : "false") + ",";
   out += "\"ip\":\"" + (WiFi.isConnected() ? WiFi.localIP().toString() : WiFi.softAPIP().toString()) + "\",";
   out += "\"rssi\":" + String(WiFi.isConnected() ? WiFi.RSSI() : 0) + ",";
   out += "\"uptimeS\":" + String((unsigned long)(now / 1000UL));
@@ -781,6 +816,36 @@ void setupWebRoutes() {
       buzzerManualBeep = false;
       buzzerManualHold = false;
       setBuzzer(false);
+    }
+    sendOkWithStatus();
+  });
+
+  server.on("/api/sim", HTTP_POST, []() {
+    uint32_t now = millis();
+    bool wasSimActive = simSoilAktif;
+    bool wasVirtPump  = simSoilAktif && simVirtualPump;
+
+    if (server.hasArg("en"))        simSoilAktif   = (server.arg("en") == "1");
+    if (server.hasArg("pct"))       simSoilPct     = constrain(server.arg("pct").toFloat(), 0.0f, 100.0f);
+    if (server.hasArg("autoPlant")) simAutoPlant   = (server.arg("autoPlant") == "1");
+    if (server.hasArg("gain"))      simTrueGainPps = constrain(server.arg("gain").toFloat(), 0.0f, 4.0f);
+    if (server.hasArg("vPump"))     simVirtualPump = (server.arg("vPump") == "1");
+
+    waktuUpdateSimMs = now;
+    if (simSoilAktif) {
+      perbaruiSimulasiTanah(now);
+      if (simVirtualPump) tulisPwmPompa(0.0f);
+      else if (pompaSedangNyala) tulisPwmPompa(dutyPompaAktifPct);
+      adaptState.nextPulseSec = hitungDurasiBerikutnyaS(soilPct);
+      Serial.printf("[SIM] ON | M=%.1f%% auto=%d gain=%.2f pp/s vPump=%d\n",
+                    simSoilPct, simAutoPlant, simTrueGainPps, simVirtualPump);
+    } else if (wasSimActive) {
+      if (wasVirtPump && pompaSedangNyala) {
+        masukStandby("Simulasi dimatikan (aman)");
+      }
+      bacaKelembapanTanah(now, true);
+      adaptState.nextPulseSec = hitungDurasiBerikutnyaS(soilPct);
+      Serial.println("[SIM] OFF -> kembali ke sensor asli GPIO35");
     }
     sendOkWithStatus();
   });
@@ -894,6 +959,7 @@ void loop() {
 
   server.handleClient();
   perbaruiFlow(now);
+  perbaruiSimulasiTanah(now);
   bacaKelembapanTanah(now, false);
   jalankanKendaliIrigasi(now);
   perbaruiBuzzer(now);
