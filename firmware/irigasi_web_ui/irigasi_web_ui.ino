@@ -2,11 +2,19 @@
 #include <Wire.h>
 #include <WiFi.h>
 #include <WebServer.h>
+#include <DNSServer.h>
+#include <ESPmDNS.h>
 #include <Preferences.h>
 #include <LiquidCrystal_I2C.h>
 #include <esp_timer.h>
 #include <math.h>
-#include "wifi_secrets.h"
+#include <string.h>
+#if __has_include("wifi_secrets.h")
+  #include "wifi_secrets.h"
+#else
+  constexpr char WIFI_SSID[]     = "";
+  constexpr char WIFI_PASSWORD[] = "";
+#endif
 #include "web_page.h"
 #include "adaptive_controller.h"
 
@@ -59,6 +67,12 @@ constexpr uint32_t BATAS_ALIRAN_TERHENTI_MS  = 3000;
 
 constexpr uint32_t INTERVAL_SERIAL_MS      = 1500;
 
+constexpr char     AP_SSID[]               = "Irigasi-ESP32";
+constexpr char     AP_PASSWORD[]           = "irigasi123";
+constexpr char     MDNS_HOSTNAME[]         = "irigasi";
+constexpr uint32_t WIFI_STA_TIMEOUT_MS     = 10000;
+constexpr uint32_t LCD_NET_BANNER_MS       = 4000;
+
 struct SoilConfig {
   char     nama[24];
   float    minPct;      // M_on: start adaptive episode below this
@@ -88,7 +102,9 @@ enum JenisGangguan : uint8_t {
 // ============================================================================
 LiquidCrystal_I2C* lcdPtr = nullptr;
 WebServer server(80);
+DNSServer dnsServer;
 Preferences cfgPrefs;
+bool dnsAktif = false;
 
 SoilConfig cfgSoil = { "Selada", 45.0f, 60.0f, true, 15, 100.0f };
 
@@ -143,6 +159,8 @@ bool     lcdTerdeteksi        = false;
 uint8_t  lcdAddrAktif         = 0;
 bool     lcdTestAktif         = false;
 uint32_t lcdTestMulaiMs       = 0;
+bool     lcdNetBannerAktif    = false;
+uint32_t lcdNetBannerMulaiMs  = 0;
 uint32_t waktuCetakSerialMs   = 0;
 char     cacheBaris0[LCD_KOLOM + 1] = "";
 char     cacheBaris1[LCD_KOLOM + 1] = "";
@@ -622,11 +640,18 @@ void perbaruiLCD(uint32_t now) {
   if (lcdTestAktif && (now - lcdTestMulaiMs >= 2000UL)) {
     lcdTestAktif = false;
   }
+  if (lcdNetBannerAktif && (now - lcdNetBannerMulaiMs >= LCD_NET_BANNER_MS)) {
+    lcdNetBannerAktif = false;
+  }
   if (!lcdTerdeteksi || !lcdPtr) return;
   char b0[LCD_KOLOM + 1], b1[LCD_KOLOM + 1];
   if (lcdTestAktif) {
     snprintf(b0, sizeof(b0), "LCD TEST OK 16x2");
     snprintf(b1, sizeof(b1), "0123456789ABCDEF");
+  } else if (lcdNetBannerAktif) {
+    String ipStr = WiFi.isConnected() ? WiFi.localIP().toString() : WiFi.softAPIP().toString();
+    snprintf(b0, sizeof(b0), "%s", WiFi.isConnected() ? "WiFi Web UI IP:" : "AP Irigasi-ESP32");
+    snprintf(b1, sizeof(b1), "%s", ipStr.c_str());
   } else if (stateSaatIni == GANGGUAN) {
     snprintf(b0, sizeof(b0), "ALARM! Reset Web");
     snprintf(b1, sizeof(b1), "%s", teksGangguanLcd(gangguanAktif));
@@ -698,6 +723,10 @@ String jsonEscape(const char* s) {
   return out;
 }
 
+inline float safeJsonFloat(float v, float fallback = 0.0f) {
+  return isfinite(v) ? v : fallback;
+}
+
 String buildStatusJson() {
   uint32_t now = millis();
   float remS = 0.0f;
@@ -722,24 +751,24 @@ String buildStatusJson() {
   out += "\"fault\":\"" + String(teksGangguanLcd(gangguanAktif)) + "\",";
   out += "\"manual\":" + String(manualOverride ? "true" : "false") + ",";
   out += "\"soilName\":\"" + jsonEscape(cfgSoil.nama) + "\",";
-  out += "\"soilMin\":" + String(cfgSoil.minPct, 0) + ",\"soilMax\":" + String(cfgSoil.maxPct, 0) + ",";
+  out += "\"soilMin\":" + String(safeJsonFloat(cfgSoil.minPct, 45.0f), 0) + ",\"soilMax\":" + String(safeJsonFloat(cfgSoil.maxPct, 60.0f), 0) + ",";
   out += "\"soilEn\":" + String(cfgSoil.enabled ? "true" : "false") + ",";
-  out += "\"soakSec\":" + String(cfgSoil.soakSec) + ",\"fixedDuty\":" + String(cfgSoil.fixedDuty, 0) + ",";
-  out += "\"soilPct\":" + String(soilPct, 1) + ",\"soilRaw\":" + String(soilAdcFilter, 0) + ",";
-  out += "\"kValid\":" + String(adaptState.kValid ? "true" : "false") + ",\"kHat\":" + String(adaptState.kHatPps, 3) + ",";
-  out += "\"lastG\":" + String(adaptState.lastObsGainPps, 3) + ",";
+  out += "\"soakSec\":" + String(cfgSoil.soakSec) + ",\"fixedDuty\":" + String(safeJsonFloat(cfgSoil.fixedDuty, 100.0f), 0) + ",";
+  out += "\"soilPct\":" + String(safeJsonFloat(soilPct), 1) + ",\"soilRaw\":" + String(safeJsonFloat(soilAdcFilter), 0) + ",";
+  out += "\"kValid\":" + String(adaptState.kValid ? "true" : "false") + ",\"kHat\":" + String(safeJsonFloat(adaptState.kHatPps, 1.0f), 3) + ",";
+  out += "\"lastG\":" + String(safeJsonFloat(adaptState.lastObsGainPps), 3) + ",";
   out += "\"cycle\":" + String(adaptState.siklusKe) + ",\"maxCycles\":" + String(ADAPT_MAX_CYCLES) + ",";
-  out += "\"lastPulseS\":" + String(adaptState.lastPulseSec, 1) + ",\"nextPulseS\":" + String(nextPulseDisplayS, 1) + ",";
-  out += "\"lastDeltaM\":" + String(adaptState.lastDeltaM, 1) + ",\"remS\":" + String(remS, 1) + ",";
+  out += "\"lastPulseS\":" + String(safeJsonFloat(adaptState.lastPulseSec, ADAPT_T_INIT_S), 1) + ",\"nextPulseS\":" + String(safeJsonFloat(nextPulseDisplayS, ADAPT_T_INIT_S), 1) + ",";
+  out += "\"lastDeltaM\":" + String(safeJsonFloat(adaptState.lastDeltaM), 1) + ",\"remS\":" + String(safeJsonFloat(remS), 1) + ",";
   out += "\"sessionS\":" + String((float)adaptState.akumulasiWaktuSiramMs / 1000.0f, 1) + ",";
   out += "\"bzOnPump\":" + String(buzzerSaatSiram ? "true" : "false") + ",";
   out += "\"flowProt\":" + String(proteksiFlowAktif ? "true" : "false") + ",";
-  out += "\"pumpOn\":" + String(pompaSedangNyala ? "true" : "false") + ",\"dutyPct\":" + String(dutyPompaAktifPct, 1) + ",";
+  out += "\"pumpOn\":" + String(pompaSedangNyala ? "true" : "false") + ",\"dutyPct\":" + String(safeJsonFloat(dutyPompaAktifPct), 1) + ",";
   out += "\"buzzerOn\":" + String(buzzerSedangBunyi ? "true" : "false") + ",";
-  out += "\"flowLpm\":" + String(debitLpm, 2) + ",\"volL\":" + String(volumeTotalLiter, 3) + ",\"pulses\":" + String((unsigned long)totalPulsaTampil) + ",";
+  out += "\"flowLpm\":" + String(safeJsonFloat(debitLpm), 2) + ",\"volL\":" + String(safeJsonFloat(volumeTotalLiter), 3) + ",\"pulses\":" + String((unsigned long)totalPulsaTampil) + ",";
   out += "\"lcdOk\":" + String(lcdTerdeteksi ? "true" : "false") + ",\"lcdAddr\":\"" + String(addrHex) + "\",\"lcdTest\":" + String(lcdTestAktif ? "true" : "false") + ",";
-  out += "\"simEn\":" + String(simSoilAktif ? "true" : "false") + ",\"simPct\":" + String(simSoilPct, 1) + ",";
-  out += "\"simAuto\":" + String(simAutoPlant ? "true" : "false") + ",\"simGain\":" + String(simTrueGainPps, 2) + ",";
+  out += "\"simEn\":" + String(simSoilAktif ? "true" : "false") + ",\"simPct\":" + String(safeJsonFloat(simSoilPct, 40.0f), 1) + ",";
+  out += "\"simAuto\":" + String(simAutoPlant ? "true" : "false") + ",\"simGain\":" + String(safeJsonFloat(simTrueGainPps, 2.0f), 2) + ",";
   out += "\"simVPump\":" + String(simVirtualPump ? "true" : "false") + ",";
   out += "\"ip\":\"" + (WiFi.isConnected() ? WiFi.localIP().toString() : WiFi.softAPIP().toString()) + "\",";
   out += "\"rssi\":" + String(WiFi.isConnected() ? WiFi.RSSI() : 0) + ",";
@@ -752,9 +781,19 @@ void sendOkWithStatus() {
   server.send(200, "application/json", "{\"ok\":true,\"status\":" + buildStatusJson() + "}");
 }
 
+void sendDashboardPage() {
+  server.sendHeader("Content-Encoding", "gzip");
+  server.sendHeader("Cache-Control", "no-cache");
+  server.send_P(200, "text/html; charset=utf-8",
+                reinterpret_cast<const char*>(INDEX_HTML_GZ),
+                INDEX_HTML_GZ_LEN);
+}
+
 void setupWebRoutes() {
-  server.on("/", HTTP_GET, []() {
-    server.send_P(200, "text/html", INDEX_HTML);
+  server.on("/", HTTP_GET, sendDashboardPage);
+
+  server.on("/favicon.ico", HTTP_GET, []() {
+    server.send(204);
   });
 
   server.on("/api/status", HTTP_GET, []() {
@@ -894,7 +933,93 @@ void setupWebRoutes() {
     sendOkWithStatus();
   });
 
+  server.onNotFound([]() {
+    String uri = server.uri();
+    if (uri.startsWith("/api/")) {
+      server.send(404, "application/json", "{\"ok\":false,\"error\":\"not_found\"}");
+      return;
+    }
+    if (dnsAktif) {
+      server.sendHeader("Location", "http://192.168.4.1/", true);
+      server.send(302, "text/plain", "");
+      return;
+    }
+    server.send(404, "text/plain", "Not found");
+  });
+
   server.begin();
+}
+
+void setupWiFi() {
+  WiFi.persistent(false);
+  WiFi.setSleep(false);
+
+  const bool hasStaCreds = (strlen(WIFI_SSID) > 0) &&
+                           (strcmp(WIFI_SSID, "YOUR_WIFI_SSID") != 0);
+
+  bool staConnected = false;
+  if (hasStaCreds) {
+    WiFi.mode(WIFI_STA);
+    WiFi.setAutoReconnect(true);
+    WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+    Serial.printf("[WIFI] Connecting to %s", WIFI_SSID);
+    uint32_t t0 = millis();
+    while (WiFi.status() != WL_CONNECTED && (millis() - t0 < WIFI_STA_TIMEOUT_MS)) {
+      delay(250);
+      Serial.print(".");
+    }
+    Serial.println();
+    staConnected = (WiFi.status() == WL_CONNECTED);
+  } else {
+    Serial.println("[WIFI] No STA SSID configured -> starting AP-only mode.");
+  }
+
+  IPAddress apIP(192, 168, 4, 1);
+  IPAddress apMask(255, 255, 255, 0);
+
+  if (staConnected) {
+    int ch = WiFi.channel();
+    if (ch < 1 || ch > 13) ch = 1;
+    Serial.printf("[WIFI] CONNECTED! STA Web UI: http://%s/ (ch %d, RSSI %d dBm)\n",
+                  WiFi.localIP().toString().c_str(), ch, WiFi.RSSI());
+
+    // Start SoftAP on the exact same radio channel as the router to avoid channel conflict
+    WiFi.mode(WIFI_AP_STA);
+    WiFi.softAPConfig(apIP, apIP, apMask);
+    bool apOk = WiFi.softAP(AP_SSID, AP_PASSWORD, ch);
+    delay(100);
+    WiFi.setSleep(false);
+    dnsAktif = false;
+    Serial.printf("[AP  ] %s: %s (pass: %s, ch %d) -> http://%s/\n",
+                  apOk ? "Hotspot READY" : "Hotspot FAILED",
+                  AP_SSID, AP_PASSWORD, ch, WiFi.softAPIP().toString().c_str());
+  } else {
+    // Explicitly stop STA scanning so it cannot steal the single radio from SoftAP
+    if (hasStaCreds) {
+      Serial.println("[WIFI] STA connection timed out -> switching to AP-only mode.");
+    }
+    WiFi.setAutoReconnect(false);
+    WiFi.disconnect(false, false);
+    delay(100);
+    WiFi.mode(WIFI_AP);
+    WiFi.softAPConfig(apIP, apIP, apMask);
+    bool apOk = WiFi.softAP(AP_SSID, AP_PASSWORD, 1);
+    delay(100);
+    WiFi.setSleep(false);
+    Serial.printf("[AP  ] %s: %s (pass: %s) -> http://%s/\n",
+                  apOk ? "Hotspot READY" : "Hotspot FAILED",
+                  AP_SSID, AP_PASSWORD, WiFi.softAPIP().toString().c_str());
+
+    if (apOk) {
+      dnsAktif = dnsServer.start(53, "*", apIP);
+      Serial.printf("[DNS ] Captive portal DNS %s\n", dnsAktif ? "started" : "failed");
+    }
+  }
+
+  if (MDNS.begin(MDNS_HOSTNAME)) {
+    MDNS.addService("http", "tcp", 80);
+    Serial.printf("[MDNS] Dashboard URL: http://%s.local/\n", MDNS_HOSTNAME);
+  }
 }
 
 // ============================================================================
@@ -926,23 +1051,7 @@ void setup() {
 
   initLcdAutoScan();
 
-  WiFi.mode(WIFI_AP_STA);
-  WiFi.softAP("Irigasi-ESP32", "irigasi123");
-  Serial.printf("[AP  ] Hotspot: Irigasi-ESP32 (pass: irigasi123) -> http://%s/\n",
-                WiFi.softAPIP().toString().c_str());
-
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-  Serial.printf("[WIFI] Connecting to %s", WIFI_SSID);
-  uint32_t t0 = millis();
-  while (WiFi.status() != WL_CONNECTED && (millis() - t0 < 10000)) {
-    delay(250);
-    Serial.print(".");
-  }
-  Serial.println();
-  if (WiFi.status() == WL_CONNECTED) {
-    Serial.printf("[WIFI] CONNECTED! STA Web UI: http://%s/\n", WiFi.localIP().toString().c_str());
-  }
-
+  setupWiFi();
   setupWebRoutes();
 
   resetFlowCounters();
@@ -951,12 +1060,15 @@ void setup() {
   adaptState.nextPulseSec = hitungDurasiBerikutnyaS(soilPct);
   waktuHitungFlowTerakhir = now;
   waktuCetakSerialMs      = now;
+  lcdNetBannerAktif       = true;
+  lcdNetBannerMulaiMs     = now;
   perbaruiLCD(now);
 }
 
 void loop() {
   uint32_t now = millis();
 
+  if (dnsAktif) dnsServer.processNextRequest();
   server.handleClient();
   perbaruiFlow(now);
   perbaruiSimulasiTanah(now);
